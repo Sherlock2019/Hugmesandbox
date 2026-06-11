@@ -11,6 +11,52 @@ PIDDIR="${ROOT}/.pids"
 APIPORT="${APIPORT:-8090}"
 UIPORT="${UIPORT:-8502}"
 
+# ─────────────────────────────────────────────
+# Public IP Detection
+# ─────────────────────────────────────────────
+detect_public_ip() {
+  local ip=""
+  
+  # First try external IP detection services
+  if command -v curl &>/dev/null; then
+    # Try multiple services for redundancy
+    ip=$(curl -s --max-time 2 ifconfig.me 2>/dev/null || \
+         curl -s --max-time 2 api.ipify.org 2>/dev/null || \
+         curl -s --max-time 2 icanhazip.com 2>/dev/null || true)
+    
+    # Validate IP format
+    if [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+      echo "$ip"
+      return 0
+    fi
+  fi
+  
+  # Fallback to local network IP
+  if command -v hostname &>/dev/null; then
+    ip=$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^127\.' | head -1)
+    if [[ -n "$ip" ]]; then
+      echo "$ip"
+      return 0
+    fi
+  fi
+  
+  # Last resort: localhost
+  echo "localhost"
+  return 0
+}
+
+# Detect server IP with priority: env var > public IP > fallback
+if [[ -n "${PUBLIC_IP:-}" ]]; then
+  SERVER_IP="${PUBLIC_IP}"
+  echo "✓ Using PUBLIC_IP from environment: ${SERVER_IP}"
+else
+  echo "🔍 Detecting public IP address..."
+  SERVER_IP=$(detect_public_ip)
+  if [[ "${SERVER_IP}" != "localhost" ]]; then
+    echo "✓ Detected server IP: ${SERVER_IP}"
+  fi
+fi
+
 mkdir -p "$LOGDIR" \
          "${ROOT}/services/api/.runs" \
          "${ROOT}/agents/credit_appraisal/models/production" \
@@ -118,9 +164,10 @@ fi
 # ─────────────────────────────────────────────
 echo "----------------------------------------------------"
 color_echo blue "🎯 All services running!"
-color_echo blue "📘 Swagger: http://localhost:${APIPORT}/docs"
-color_echo blue "🌐 Web UI:  http://localhost:${UIPORT}"
-color_echo blue "📂 Logs dir: ${LOGDIR}"
+color_echo green "📘 Swagger (API Docs): http://${SERVER_IP}:${APIPORT}/docs"
+color_echo green "🌐 Web UI:            http://${SERVER_IP}:${UIPORT}"
+color_echo yellow "🖥️  Server IP:          ${SERVER_IP}"
+color_echo blue "📂 Logs dir:            ${LOGDIR}"
 echo "   - API:      ${API_LOG}"
 echo "   - UI:       ${UI_LOG}"
 echo "   - Combined: ${COMBINED_LOG}"
